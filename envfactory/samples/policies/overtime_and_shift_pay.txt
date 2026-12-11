@@ -1,0 +1,21 @@
+Brightwater Logistics - Overtime and Shift Differential Rules (hourly employees)
+
+Base rules
+* The regular work week is 40 hours, Monday 00:00 to Sunday 23:59.
+* Hours worked beyond 40 in a work week are overtime and paid at 1.5x the base hourly rate.
+* Hours worked beyond 60 in a work week are paid at 2.0x the base hourly rate (instead of 1.5x).
+* Daily rule: any hours worked beyond 12 in a single day are paid at 2.0x, whatever the weekly total. Hours paid under the daily 2.0x rule are not counted again as weekly overtime (no double counting); they still count toward the 40-hour and 60-hour weekly thresholds.
+
+Shift differentials
+* Night shift differential: +USD 2.50 per hour for every hour worked between 22:00 and 06:00.
+* Weekend differential: +USD 1.75 per hour for every hour worked on Saturday or Sunday.
+* Differentials stack with each other (a Saturday night hour receives both) and are added AFTER the overtime multiplier; they are not multiplied.
+
+Public holidays
+* Hours worked on a public holiday are paid at 2.0x the base rate and do not count toward the weekly overtime thresholds. Differentials still apply.
+
+Rounding
+* Hours are recorded in quarter-hour increments. Pay for each component is computed exactly and the weekly total is rounded to the nearest cent (half up).
+
+Example
+An employee with a base rate of USD 20.00 works 46 regular weekday daytime hours (no day longer than 12 hours) in a week. Pay = 40 x 20.00 + 6 x 20.00 x 1.5 = 800.00 + 180.00 = USD 980.00.

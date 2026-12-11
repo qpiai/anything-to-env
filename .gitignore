@@ -1,0 +1,34 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# Run outputs (regenerable; can be large)
+envfactory/runs/
+runs/
+harbor_tasks/
+gym_tasks/
+*.sqlite
+*.db
+*.log
+
+# Editors / OS / tools
+.vscode/
+.idea/
+.DS_Store
+.claude/
+.depgraph/

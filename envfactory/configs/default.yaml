@@ -1,0 +1,81 @@
+# Env Factory config. Model names are OpenRouter slugs; keys come from .env.
+# `temperature: false` means the model does not accept a temperature parameter
+# (Opus 5.5 on OpenRouter), so the client never sends one.
+llm:
+  base_url: "https://openrouter.ai/api/v1"
+  api_key_env: "OPENROUTER_API_KEY"
+  cache: true
+  concurrency: 6            # parallel calls per model role
+  timeout_s: 240
+
+models:
+  generator:     {model: "anthropic/claude-opus-5.5", temperature: false, max_tokens: 12000,
+                  price_in: 4.0, price_out: 20.0}
+  # Spec wants judge != generator family; the user chose Opus 5.5 for all strong roles.
+  # The client logs a warning. Swap in another family here when you want that.
+  judge:         {model: "anthropic/claude-opus-5.5", temperature: false, max_tokens: 4000,
+                  price_in: 4.0, price_out: 20.0}
+  solver_strong: {model: "anthropic/claude-opus-5.5", temperature: false, max_tokens: 8000,
+                  price_in: 4.0, price_out: 20.0}
+  # The model we will train (difficulty calibration). No local vLLM here, so OpenRouter.
+  target:        {model: "qwen/qwen3-14b", temperature: true, max_tokens: 6000,
+                  price_in: 0.12, price_out: 0.24,
+                  extra_body: {reasoning: {enabled: false}}}
+  solver_weak:   null
+
+search:
+  provider: "tavily"         # tavily | brave | serpapi
+  api_key_env: "TAVILY_API_KEY"
+  max_pages: 60
+  per_domain_cap: 20
+  queries_per_node: 4
+  results_per_query: 5
+  min_words: 200
+  # URL sources (Mode A) are crawled by Tavily Crawl from that page; 1 = just the page.
+  crawl_limit: 10
+  crawl_max_depth: 2
+  crawl_max_breadth: 10
+
+refinery:
+  min_words: 60
+  max_words: 4000
+  min_alpha_ratio: 0.5
+  max_repeated_line_ratio: 0.4
+  near_dup_jaccard: 0.85
+  min_quality: 3
+  languages: ["en"]
+  chunk_min_tokens: 300
+  chunk_max_tokens: 1200
+  batch_size: 6               # seeds per LLM judgment call
+
+compiler:
+  tasks_per_seed: 2
+  max_revision_rounds: 3
+  allowed_verifier_types: ["exact_answer", "rubric", "execution"]
+  oversample: 1.6             # draft this many x target tasks (QA drops many)
+  max_seed_rounds: 4          # small corpora: re-design from a seed for NEW tasks up to this many times
+
+qa:
+  determinism_runs: 3
+  judge_panel_size: 3
+  judge_rule: "any_reject"    # any_reject | majority
+  registry_dup_jaccard: 0.95
+  eval_contam_jaccard: 0.80
+  redteam_reward_cutoff: 0.5
+  pass_at_k: 8
+  pass_threshold: 0.99        # a rollout "passes" when its reward >= this (Gym's ORACLE_MIN)
+  too_easy_threshold: 0.9
+  keep_easy_fraction: 0.05
+  gym_gate: true              # run Gym's own execution gates on every exported task
+  gym_gate_repeats: 2
+
+budgets:
+  max_llm_calls: 4000
+  target_tasks: 50
+  max_acquisition_rounds: 2
+
+sandbox:
+  backend: "docker"           # docker | subprocess
+  image: "python:3.12-slim"   # Gym's BASE_IMAGE
+  timeout_s: 60
+  mem_mb: 1024
