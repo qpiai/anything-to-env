@@ -65,11 +65,18 @@ VERIFIER TYPE execution. Provide:
 {% endif %}
 
 Workspace files: "files" is an object {"relative/path": "content"} of input files placed
-under /app (e.g. {"data/expenses.csv": "..."}). {% if workspace == "source_document" %}The source
+under /app (e.g. {"data/expenses.csv": "..."}). {% if workspace == "source_document" and image_paths %}The
+source IS the image(s): the agent has them at {{ image_paths }}. There is NO text copy of the
+source in /app -- refer to the image path(s), never to a document file such as /app/docs/....
+{% elif workspace == "source_document" %}The source
 excerpt will ALSO be placed at /app/{{ source_doc_path }} automatically -- refer to it by that path
 and do not repeat it in "files".{% elif workspace == "none" %}Closed-book: leave "files" empty
 and put all needed information in the instruction.{% else %}Write the input files the task
-needs.{% endif %}
+needs.{% endif %}{% if image_paths and workspace != "source_document" %} The task's image(s) are
+also at {{ image_paths }}.{% endif %}
+The agent's /app will contain ONLY {% if workspace == "source_document" and not image_paths %}/app/{{ source_doc_path }}, {% endif %}{% if image_paths %}{{ image_paths }}, {% endif %}and the files
+you put in "files". Never name any other /app path in the instruction: a check rejects a task
+whose instruction refers to a file that does not exist.
 
 === USER ===
 TRAINING GOAL: {{ goal }}

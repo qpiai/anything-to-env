@@ -1,4 +1,9 @@
-"""Gym's own execution gates (gym_rl.envs.gates.check_task) on the exported task.
+"""Optional: the Gym trainer's own execution gates (gym_rl.envs.gates.check_task).
+
+Used when ``qa.gate: gym``. Needs the gym-rl package, which is not on PyPI;
+everyone else uses the Harbor gate (qa/harbor_gate.py), which checks the same
+oracle / untouched-world properties with Harbor's own runtime.
+
 
 This is the proof that a task is in Gym's format AND sound under Gym's runtime:
 Gym loads it with its own Harbor reader, builds its world image, and checks that
@@ -12,9 +17,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from gym_rl.envs import harbor
-from gym_rl.envs.gates import check_task
-from gym_rl.envs.world import Runtime
+try:
+    from gym_rl.envs import harbor
+    from gym_rl.envs.gates import check_task
+    from gym_rl.envs.world import Runtime
+except ImportError as e:            # pragma: no cover - depends on the optional package
+    raise ImportError("qa.gate: gym needs the gym-rl package installed; "
+                      "use qa.gate: harbor otherwise") from e
 
 
 def run_gym_gate(task_dir: Path, *, repeats: int = 2, log=lambda m: None) -> dict:

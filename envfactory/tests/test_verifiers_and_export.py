@@ -1,8 +1,9 @@
-"""The grader that ships in every task, and the Gym-format export."""
+"""The grader that ships in every task, and the Harbor / Gym / OpenEnv exports."""
 
+import json
 import tomllib
 
-from gym_rl.envs import harbor
+import pytest
 
 from envfactory.registry.export_harbor import write_task_dir
 
@@ -56,30 +57,135 @@ def test_rubric_without_key_gives_no_verdict(make, exact_task, monkeypatch):
     assert r.reward is None and "no reward" in r.error      # no key: no verdict, never a fake 0
 
 
-def test_export_is_gym_format(tmp_path, exact_task, exec_task):
-    d = write_task_dir(exact_task, tmp_path, run_id="r1", goal="g")
+def test_export_harbor_format(tmp_path, exact_task, exec_task):
+    d = write_task_dir(exact_task, tmp_path, run_id="r1", goal="g")          # fmt="harbor" is the default
     for f in ("instruction.md", "task.toml", "environment/Dockerfile", "environment/workspace/docs/travel.md",
               "solution/solve.sh", "tests/test.sh", "tests/verifier.py", "tests/config.json", "tests/rubric.md"):
         assert (d / f).is_file(), f
     cfg = tomllib.loads((d / "task.toml").read_text())
-    assert cfg["schema_version"] == "1.3"
+    assert cfg["schema_version"] == "1.4"
     assert cfg["environment"]["network_mode"] == "no-network"
     assert cfg["metadata"]["envfactory"]["verifier_type"] == "exact_answer"
-    assert "gym" not in cfg["metadata"]          # has workspace files -> Gym's shell agent
-    task = harbor.load_task(d)                   # Gym's own reader accepts it
-    assert task.oracle_dir is not None and task.verifier.tests_dir.name == "tests"
+    assert "gym" not in cfg["metadata"]
+    # graded in a fresh copy of the world, with /app carried over (Harbor's shared-verifier rule)
+    assert cfg["verifier"]["environment_mode"] == "separate" and cfg["artifacts"] == ["/app"]
+    # Harbor agents have no reply channel: the instruction names the file that is graded
+    assert json.loads((d / "tests/config.json").read_text())["response_file"] == "response.txt"
+    assert "/app/response.txt" in (d / "instruction.md").read_text()
+    assert "/app/response.txt" in (d / "solution/solve.sh").read_text()
     assert "COPY workspace/ /app/" in (d / "environment/Dockerfile").read_text()
-    # closed-book question -> Gym's null agent (one model call)
-    t = exact_task.model_copy(deep=True)
-    t.environment.files = {}
-    t.id = "task00000000000b"
-    cfg2 = tomllib.loads((write_task_dir(t, tmp_path, run_id="r1", goal="g") / "task.toml").read_text())
-    assert cfg2["metadata"]["gym"]["agent"] == "null"
-    # execution: starter in the world, tests hidden in tests/
     d3 = write_task_dir(exec_task, tmp_path, run_id="r1", goal="g")
     assert (d3 / "environment/workspace/solution.py").read_text().startswith("def per_diem")
     assert (d3 / "tests/test_solution.py").is_file()
     assert "/app/solution.py" in (d3 / "solution/solve.sh").read_text()
+    assert "response_file" not in json.loads((d3 / "tests/config.json").read_text())
+    harbor_task = pytest.importorskip("harbor.models.task.task")
+    for task_dir in (d, d3):                        # Harbor's own loader accepts both
+        t = harbor_task.Task(task_dir)
+        assert t.config.environment.network_mode.value == "no-network"
+
+
+def test_export_gym_format(tmp_path, exact_task):
+    d = write_task_dir(exact_task, tmp_path, run_id="r1", goal="g", fmt="gym")
+    cfg = tomllib.loads((d / "task.toml").read_text())
+    assert cfg["schema_version"] == "1.3"
+    assert "gym" not in cfg["metadata"]          # has workspace files -> Gym's shell agent
+    assert "/logs/agent/response.txt" in (d / "solution/solve.sh").read_text()
+    assert "environment_mode" not in cfg["verifier"] and "artifacts" not in cfg
+    assert "response_file" not in json.loads((d / "tests/config.json").read_text())
+    assert (d / "instruction.md").read_text().strip() == exact_task.instruction.strip()
+    # closed-book question -> Gym's null agent (one model call)
+    t = exact_task.model_copy(deep=True)
+    t.environment.files = {}
+    t.id = "b00000000000000b"
+    d2 = write_task_dir(t, tmp_path, run_id="r1", goal="g", fmt="gym")
+    assert tomllib.loads((d2 / "task.toml").read_text())["metadata"]["gym"]["agent"] == "null"
+    try:
+        from gym_rl.envs import harbor as gym_harbor
+    except ImportError:
+        return
+    assert gym_harbor.load_task(d).oracle_dir is not None      # Gym's own reader accepts it
+
+
+def test_rubric_judge_key_is_a_template(tmp_path, exact_task):
+    t = exact_task.model_copy(deep=True)
+    t.verifier_type = t.verifier.type = "rubric"
+    t.verifier.criteria = [{"id": "c1", "text": "states the total", "weight": 1}]
+    d = write_task_dir(t, tmp_path, run_id="r1", goal="g", judge_model="m", judge_base_url="u")
+    cfg = tomllib.loads((d / "task.toml").read_text())
+    assert cfg["verifier"]["env"]["OPENROUTER_API_KEY"] == "${OPENROUTER_API_KEY}"   # resolved by Harbor
+    assert cfg["environment"]["network_mode"] == "public"
+
+
+def _run_grader(task_dir, app, logs):
+    import os
+    import subprocess
+    import sys
+    env = {**os.environ, "EF_APP_DIR": str(app), "EF_LOGS_DIR": str(logs)}
+    subprocess.run([sys.executable, str(task_dir / "tests/verifier.py")], env=env, capture_output=True, check=False)
+    f = logs / "verifier" / "reward.json"
+    return json.loads(f.read_text())["reward"] if f.exists() else None
+
+
+def test_grader_reads_reply_from_app_or_logs(tmp_path, exact_task):
+    d = write_task_dir(exact_task, tmp_path / "t", run_id="r1", goal="g")
+    app, logs = tmp_path / "app", tmp_path / "logs"
+    app.mkdir()
+    assert _run_grader(d, app, logs) == 0.0                     # nothing written: 0
+    (app / "response.txt").write_text("255 + 127.5\nAnswer: 382.5\n")
+    assert _run_grader(d, app, logs) == 1.0                     # Harbor agent: /app/response.txt
+    (logs / "agent").mkdir(parents=True)
+    (logs / "agent" / "response.txt").write_text("Answer: 1\n")
+    assert _run_grader(d, app, logs) == 0.0                     # a captured reply (Gym) wins
+
+
+def test_export_openenv(tmp_path, exact_task, exec_task):
+    from envfactory.registry.export_openenv import export_openenv
+    tasks = tmp_path / "tasks"
+    for t in (exact_task, exec_task):
+        write_task_dir(t, tasks, run_id="r1", goal="travel policy")
+    out = tmp_path / "env" / "travel_env"
+    r = export_openenv(tasks, out, name="travel_env", lock=False)
+    assert r["tasks"] == 2 and not r["warnings"]
+    for f in ("openenv.yaml", "pyproject.toml", "models.py", "client.py", "__init__.py", "README.md",
+              "server/app.py", "server/environment.py", "server/Dockerfile", "tasks/index.json"):
+        assert (out / f).is_file(), f
+    for f in out.rglob("*"):
+        if f.is_file() and f.suffix in (".py", ".toml", ".yaml", ".md", "") and "tasks" not in f.parts:
+            assert "__ENV_" not in f.read_text() and "__N_TASKS__" not in f.read_text(), f
+    assert "def main(" in (out / "server/app.py").read_text()
+    with pytest.raises(FileExistsError):
+        export_openenv(tasks, out, name="travel_env", lock=False)
+    with pytest.raises(ValueError):
+        export_openenv(tasks, tmp_path / "x", name="Bad-Name", lock=False)
+    pytest.importorskip("openenv.core.env_server.interfaces")
+    import sys
+    sys.path.insert(0, str(out.parent))
+    try:
+        from travel_env.models import TravelEnvAction as A
+        from travel_env.server.environment import TravelEnvEnvironment as E
+        e = E()
+        o = e.reset(task_id=sorted(e.tasks)[0])        # dev mode: a temp world, /app rewritten
+        assert "/app/" not in o.instruction and o.files
+        o = e.step(A(submit=True, answer="Answer: 382.5"))
+        assert o.done and o.reward == 1.0
+        e.reset(task_id=sorted(e.tasks)[1])
+        assert e.step(A(submit=True)).reward == 0.0      # untouched starter code
+        e.close()
+    finally:
+        sys.path.remove(str(out.parent))
+        for m in [m for m in sys.modules if m == "travel_env" or m.startswith("travel_env.")]:
+            del sys.modules[m]
+
+
+def test_gate_config_back_compat():
+    from envfactory.config import QACfg
+    assert QACfg().gate == "harbor"
+    assert QACfg(gym_gate=False).gate == "none"
+    assert QACfg(gym_gate=True, gym_gate_repeats=3).gate == "gym"
+    assert QACfg(gym_gate=True, gym_gate_repeats=3).gate_repeats == 3
+    with pytest.raises(ValueError):
+        QACfg(gate="docker")
 
 
 # ── execution grader hardening (exploits seen from the LLM red team) ────────

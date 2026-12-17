@@ -43,6 +43,10 @@ class JobSpec(BaseModel):
     target_tasks: int = 200
     allowed_verifier_types: list[VerifierType] = ["exact_answer", "rubric", "execution"]
     eval_sets: list[str] = []
+    #: Reference examples (files) and a note: what the tasks should look like
+    #: (envfactory/references.py). Shown to the analyst, designer and author.
+    references: list[str] = []
+    reference_note: str = ""
     budgets: dict[str, Any] = {}
     notes: str = ""
 
@@ -60,8 +64,12 @@ class Provenance(BaseModel):
 class SeedRecord(BaseModel):
     id: str
     content: str
-    modality: Literal["text", "code", "table", "qa_pair", "other"] = "text"
+    modality: Literal["text", "code", "table", "qa_pair", "image", "other"] = "text"
     provenance: Provenance
+    #: Images the seed IS (an image file, a scanned PDF page), as paths to the
+    #: normalised PNGs Env Factory keeps in its run directory. Every model that
+    #: reads the seed -- or a task made from it -- is shown them.
+    images: list[str] = []
     quality_score: float | None = None
     taskability: dict | None = None
     tags: list[str] = []
@@ -123,6 +131,9 @@ class TaskSpec(BaseModel):
     environment: EnvironmentSpec = EnvironmentSpec()
     verifier: VerifierSpec
     reference_solution: str = ""
+    #: The images the task shows the agent (from its seed), as paths to PNGs.
+    #: Exported to the task directory, the world (/app/images) and the grader.
+    images: list[str] = []
     metadata: TaskMetadata = TaskMetadata()
     status: TaskStatus = "draft"
     reject_reason: str | None = None

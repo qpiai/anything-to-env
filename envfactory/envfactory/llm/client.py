@@ -36,6 +36,29 @@ _JINJA = Environment(loader=FileSystemLoader(str(PROMPTS_DIR)), undefined=Strict
 _SPLIT = re.compile(r"^=== USER ===\s*$", re.M)
 
 
+def user_content(text: str, images: list[str] | None, *, detail: bool = True) -> Any:
+    """A user message's content: the text, then each image as a data URI.
+
+    An image larger than what the agent is shown (a drawing sheet stored at full
+    resolution) goes as the agent's overview followed by labelled detail tiles
+    cut from the original, so the model reads the same fine print the agent can
+    zoom into (envfactory.vision.views). `detail=False`: overviews only."""
+    if not images:
+        return text
+    import base64
+
+    from envfactory.vision import views
+
+    parts: list[dict] = [{"type": "text", "text": text}]
+    for i, shown in enumerate(views(list(images), detail=detail), start=1):
+        for label, png in shown:
+            if len(shown) > 1:
+                parts.append({"type": "text", "text": f"[Image {i}, {label}]"})
+            parts.append({"type": "image_url", "image_url": {
+                "url": "data:image/png;base64," + base64.b64encode(png).decode()}})
+    return parts
+
+
 class BudgetExceeded(RuntimeError):
     pass
 
@@ -191,22 +214,26 @@ class LLMClient:
         return text
 
     def ask(self, role: str, template: str, *, temperature: float | None = None,
-            sample: int = 0, stage: str | None = None, **variables: Any) -> str:
+            sample: int = 0, stage: str | None = None, images: list[str] | None = None,
+            detail: bool = True, **variables: Any) -> str:
+        """`images`: PNG/JPEG paths shown to the model after the prompt (a vision
+        seed or task -- every model that reads it must see what the agent sees)."""
         system, user = render(template, **variables)
         msgs = ([{"role": "system", "content": system}] if system else []) + \
-               [{"role": "user", "content": user}]
+               [{"role": "user", "content": user_content(user, images, detail=detail)}]
         return self.chat(role, msgs, temperature=temperature, sample=sample, stage=stage)
 
     def chat_json(self, role: str, template: str, schema: type[T], *,
                   temperature: float | None = None, sample: int = 0, stage: str | None = None,
-                  **variables: Any) -> T:
+                  images: list[str] | None = None, detail: bool = True, **variables: Any) -> T:
         """Ask for JSON matching `schema`; validate; retry twice on a parse failure,
-        showing the model its own error."""
+        showing the model its own error. `images` as in `ask`."""
         system, user = render(template, **variables)
         system = (system + "\n\n" if system else "") + (
             "Reply with ONLY a JSON value matching this JSON schema (no prose, no code fences):\n"
             + json.dumps(schema.model_json_schema()))
-        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        msgs = [{"role": "system", "content": system},
+                {"role": "user", "content": user_content(user, images, detail=detail)}]
         err = ""
         for attempt in range(3):
             text = self.chat(role, msgs, temperature=temperature, sample=sample + 1000 * attempt,

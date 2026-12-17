@@ -1,133 +1,138 @@
-# Anything → Env (Env Factory)
+<h1 align="center">Env Factory</h1>
 
-Env Factory turns *anything* into **gated RL training environments**. You give it a goal plus
-optional data (files, folders, URLs). With no data, it searches the web. Out come tasks in
-Gym's native Harbor format, each with an instruction, a world, a verifier and a reference
-solution. Every exported task has passed a QA gauntlet and Gym's own execution gates.
+<p align="center">
+  <b>Turn a goal, a folder of documents, or the open web into verified RL environments.</b><br>
+  Exports to <a href="https://github.com/laude-institute/harbor">Harbor</a> and <a href="https://github.com/meta-pytorch/OpenEnv">OpenEnv</a>.
+</p>
 
-The pipeline doesn't care about domain. It never branches on "math" vs "legal" vs "code",
-only on **how a task is verified** (`exact_answer`, `rubric`, `execution`).
+<p align="center">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg"></a>
+  <img alt="Python" src="https://img.shields.io/badge/python-3.12%2B-blue.svg">
+  <img alt="Harbor" src="https://img.shields.io/badge/Harbor-compatible-6f42c1.svg">
+  <img alt="OpenEnv" src="https://img.shields.io/badge/OpenEnv-compatible-ee4c2c.svg">
+</p>
 
-| Path | What it is |
-|---|---|
-| [`envfactory/`](envfactory/) | The Python package and CLI. See [`envfactory/README.md`](envfactory/README.md) for setup, models, task format and QA details |
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#quick-tour">Quick tour</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="envfactory/README.md">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-## Architecture
+---
 
-```mermaid
-flowchart TD
-    subgraph IN["Inputs"]
-        G["Goal<br/>(capability to train)"]
-        D["Data given — Mode A<br/>files · folders · CSV/JSONL · PDF · HTML · URLs"]
-        W["No data — Mode B<br/>web search (Tavily) + crawl"]
-    end
+Training agents with RL needs tasks that are **hard, correct and impossible to game**. Env Factory
+builds them for you. You describe the capability you want to train and, optionally, point it at
+your data. It drafts candidate tasks, attacks them, calibrates their difficulty against your
+target model, and keeps only the ones that survive.
 
-    subgraph ORCH["orchestrator/"]
-        GA["goal_analyst<br/>goal → JobSpec"]
-        AR["architect<br/>runs stages · budgets · coverage loop"]
-    end
+- **Any domain, one pipeline.** It branches on *how a task is verified*, never on the topic.
+- **Every task is proven.** Its reference solution scores 1, an untouched world scores 0, and red-team exploits fail.
+- **Difficulty fits your model.** pass@k against the model you'll train sorts tasks into *learnable* and *frontier*.
+- **Standard outputs.** Run tasks with any Harbor agent, or serve them as an OpenEnv environment.
+- **Full lineage.** Every task traces back to the seed and source it came from.
 
-    subgraph ACQ["acquisition/"]
-        ING["ingest · parsers · chunker"]
-        CR["scout · search_providers · crawler"]
-    end
-
-    subgraph REF["refinery/"]
-        R1["normalize → quality → dedup<br/>→ tagger → taskability"]
-    end
-
-    subgraph COMP["compiler/"]
-        DES["designer<br/>seed → task proposal"]
-        RL["revision_loop<br/>author · verifier_author · solver<br/>env_builder (max N rounds)"]
-        VT["verifiers/<br/>exact_answer · rubric · execution"]
-    end
-
-    subgraph QA["qa/ — gauntlet (cheap → expensive)"]
-        Q1["1 static_checks"] --> Q2["2 judge_panel<br/>(reference withheld)"]
-        Q2 --> Q3["3 dedup / decontam"] --> Q4["4 redteam"]
-        Q4 --> Q5["5 difficulty<br/>pass@8 on target model"]
-        Q5 --> Q6["6 doctor<br/>repair or mark frontier"]
-        Q6 --> Q7["7 gym_gate<br/>Gym check_task"]
-    end
-
-    subgraph OUT["registry/ + report/"]
-        REG[("registry.db<br/>SQLite, lineage")]
-        EXP["export_harbor<br/>gym_tasks/ + tasks.jsonl"]
-        FUN["funnel report<br/>survivors per stage per source"]
-    end
-
-    LLM["llm/client<br/>OpenRouter · cache · per-role budgets"]
-    SB["sandbox/runner<br/>Docker, no network"]
-    GYM["Gym trainer"]
-
-    G --> GA --> AR
-    D --> ING
-    W --> CR
-    AR --> ING & CR
-    ING --> R1
-    CR --> R1
-    R1 -->|seeds| DES --> RL
-    RL --- VT
-    RL -->|drafts| Q1
-    Q6 -.->|one repair| RL
-    Q7 -->|accepted| REG --> EXP --> GYM
-    REG --> FUN
-
-    LLM -.-> GA & DES & RL & Q2 & Q4 & Q5
-    SB -.-> VT & Q5 & Q7
-```
-
-**Stage order** (each stage resumes by reading the registry and skipping finished items):
-
-```
-ingest → analyze → [crawl] → refine → compile → qa → export → report
-```
-
-### Components
-
-| Module | Role |
-|---|---|
-| `orchestrator/` | `goal_analyst` turns the goal into a `JobSpec`. `architect` runs the stages, enforces budgets and loops until coverage is met |
-| `acquisition/` | Mode A: `ingest`, `parsers` and `chunker` handle local files and URLs. Mode B: `scout`, `search_providers` and `crawler` handle the web |
-| `refinery/` | Normalization, quality scoring, exact and MinHash near-dup removal, taxonomy tagging, a taskability judge |
-| `compiler/` | `designer` proposes tasks from seeds. `revision_loop` drafts the instruction, verifier, reference solution and environment, then revises against a quality gate |
-| `compiler/verifiers/` | Deterministic `exact_answer`, LLM-judged `rubric` (binary reward via threshold), sandboxed `execution` (hidden unittests, anti-tamper scan) |
-| `qa/` | 7-stage gauntlet: static checks, judge panel, dedup, red-team probes, pass@k difficulty, doctor, Gym gate |
-| `registry/` | SQLite registry with full lineage, plus the Harbor/Gym task exporter |
-| `report/` | Funnel report (`funnel_report.md/.json`) |
-| `llm/` | OpenRouter client with caching and role-based concurrency, a fake LLM for tests, prompt templates |
-| `sandbox/` | Docker runner (offline, pid/mem caps) |
-
-### Difficulty buckets (relative to the target model)
-
-| pass@8 rate | Outcome |
-|---|---|
-| ≥ 0.9 | too easy (5% kept as `warmup`) |
-| (0, 0.9) | **learnable**: kept |
-| 0 | sent to the doctor: `genuinely_hard` becomes **frontier**; anything else gets one repair, then full QA again |
-
-## Quick start
+## Installation
 
 ```bash
-cd envfactory
-uv venv --python python3.12 .venv
-uv pip install --python .venv/bin/python -e <path-to-gym> -e '.[dev]'
-cp .env.example .env && chmod 600 .env     # fill in OPENROUTER_API_KEY, TAVILY_API_KEY
-.venv/bin/pytest -q                         # fake LLM, no network
-
-# Mode A: data given
-.venv/bin/envfactory run --goal "Answer questions about the provided company policy documents" \
-    --sources samples/policies --target-tasks 50
-
-# Mode B: no data
-.venv/bin/envfactory run --goal "Solve introductory probability word problems" --target-tasks 50
+git clone <this-repo> && cd anything_to_env/envfactory
+uv venv --python 3.12 .venv && source .venv/bin/activate
+uv pip install -e ".[harbor,openenv]"
+cp .env.example .env    # add OPENROUTER_API_KEY (and TAVILY_API_KEY to search the web)
 ```
 
-Requires Docker and the Gym package (`gym-rl`). `pyproject.toml` points `gym-rl` at a local
-path, so change `[tool.uv.sources]` to match your checkout.
+You'll also need Docker. Task worlds, grading and the execution gate all run in containers.
 
-## Not in this repo
+## Quick tour
 
-- `envfactory/runs/`: run outputs (exported tasks, LLM caches, `registry.db`). They are regenerable and gitignored.
-- `.env`: API keys. Use `envfactory/.env.example` as the template.
-- `.venv/`: create it locally with the commands above.
+**1. Generate tasks** from your own files, or from the web when you have none:
+
+```bash
+envfactory run --goal "Answer questions about the provided company policies" \
+               --sources samples/policies --target-tasks 50
+
+envfactory run --goal "Solve introductory probability word problems" --target-tasks 50
+```
+
+**2. Evaluate an agent with Harbor.** The output folder is a Harbor dataset:
+
+```bash
+harbor run -p runs/<run_id>/tasks -a claude-code -m <model>
+envfactory harbor-check --path runs/<run_id>/tasks      # re-prove every task: oracle ≥ 0.99, nop ≤ 0.1
+```
+
+**3. Or train against it through OpenEnv:**
+
+```bash
+envfactory export-openenv --tasks runs/<run_id>/tasks --out envs/policy_qa --name policy_qa
+docker build -t policy_qa -f envs/policy_qa/server/Dockerfile envs/policy_qa
+docker run -p 8000:8000 policy_qa
+```
+
+```python
+from policy_qa import PolicyQaEnv, PolicyQaAction
+
+with PolicyQaEnv(base_url="http://localhost:8000").sync() as env:
+    obs = env.reset().observation                                   # a task and its world in /app
+    env.step(PolicyQaAction(command="grep -ri overtime /app"))
+    result = env.step(PolicyQaAction(submit=True, answer="...\nAnswer: 1.5x"))
+    print(result.reward)                                            # graded by the task's own verifier
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Goal<br/>+ files · URLs · or web search"] --> B["Refine<br/>clean · dedup · score"]
+    B -->|seeds| C["Compile<br/>instruction · world<br/>verifier · reference"]
+    C -->|drafts| D["QA gauntlet<br/>judges · red team<br/>pass@k · doctor"]
+    D -.->|one repair| C
+    D --> E["Execution gate<br/>oracle = 1 · nop = 0"]
+    E -->|accepted| F["Harbor tasks"]
+    F --> G["OpenEnv env"]
+```
+
+Most candidates are dropped: **10–30% survival is normal**, and the funnel report shows where
+each one died. Each surviving task carries one of three verifiers:
+
+| Verifier | Grades | Reward |
+|---|---|---|
+| `exact_answer` | the final `Answer:` line, normalized (numbers, units, lists, expressions) | 0 / 1 |
+| `rubric` | a deliverable, scored by an LLM judge against weighted atomic criteria | 0 / 1 (threshold) |
+| `execution` | code, run against hidden unit tests in a hardened sandbox | fraction passed |
+
+Every task directory is self-contained: `instruction.md`, `task.toml`, `environment/`,
+`solution/solve.sh` and `tests/`. The grader is standard-library Python that runs offline. Harbor and
+OpenEnv run the *same* grader, so they always agree on the reward.
+
+## Documentation
+
+| | |
+|---|---|
+| [`envfactory/README.md`](envfactory/README.md) | Configuration, models, task layout, verifier hardening, every QA stage |
+| `envfactory --help` | All CLI commands (stages can be run one at a time, and each resumes where it stopped) |
+
+## Contributing
+
+Contributions are welcome: new verifier types, data sources, search providers and export targets.
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) first; everyone taking part is expected to follow our
+[Code of Conduct](CODE_OF_CONDUCT.md). Tests run offline with a fake LLM:
+
+```bash
+uv pip install -e ".[dev,harbor,openenv]" && pytest -q
+```
+
+## Citation
+
+```bibtex
+@software{envfactory2026,
+  title  = {Env Factory: Turning Anything into Verified RL Environments},
+  year   = {2026},
+  url    = {https://github.com/<org>/anything_to_env}
+}
+```
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE).

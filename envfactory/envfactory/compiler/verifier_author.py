@@ -12,6 +12,7 @@ from pydantic import BaseModel, field_validator
 from envfactory.compiler.designer import Proposal
 from envfactory.compiler.env_builder import source_doc_path
 from envfactory.schemas import SeedRecord, VerifierSpec
+from envfactory.vision import seed_text, with_refs, world_names
 
 
 class Authored(BaseModel):
@@ -42,14 +43,17 @@ class Authored(BaseModel):
 
 
 def author(llm, goal: str, proposal: Proposal, seed: SeedRecord, *, feedback: str = "",
-           previous: str = "", attempt: int = 0) -> Authored:
+           previous: str = "", attempt: int = 0, refs=None) -> Authored:
+    goal, images = with_refs(goal, seed.images, refs)
     return llm.chat_json("generator", "author", Authored,
                          stage="compile:author" if not feedback else "compile:revision",
                          sample=attempt, goal=goal, verifier_type=proposal.verifier_type,
                          workspace=proposal.workspace, source_doc_path=source_doc_path(seed),
+                         image_paths=", ".join(f"/app/{p}" for p in world_names(seed.images)),
                          brief=proposal.brief, why_verifiable=proposal.why_verifiable,
                          style=proposal.style, source=seed.provenance.title or seed.provenance.uri,
-                         seed=seed.content, feedback=feedback, previous=previous)
+                         seed=seed_text(seed), feedback=feedback, previous=previous,
+                         images=images)
 
 
 _NO_DOLLAR = re.compile(r"\b(no|without)\b[^.\n]{0,40}(dollar|currency) (sign|symbol)", re.I)

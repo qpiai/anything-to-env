@@ -32,3 +32,9 @@ gym_tasks/
 .DS_Store
 .claude/
 .depgraph/
+
+# Generated OpenEnv environments
+envs/
+
+# Internal design spec: not published
+ENV_FACTORY_POC.md

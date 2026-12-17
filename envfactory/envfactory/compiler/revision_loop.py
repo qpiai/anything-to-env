@@ -41,7 +41,7 @@ def _assemble(ctx, proposal: Proposal, seed: SeedRecord, a: Authored, idx: int) 
         instruction += "\n\n" + SOLUTION_RULES
     return TaskSpec(id=tid, seed_ids=[seed.id], taxonomy_tags=seed.tags or [],
                     verifier_type=proposal.verifier_type, instruction=instruction,
-                    environment=env, verifier=vspec,
+                    environment=env, verifier=vspec, images=list(seed.images),
                     metadata=TaskMetadata(style=proposal.style, why_verifiable=proposal.why_verifiable,
                                           source_uris=[seed.provenance.uri]))
 
@@ -71,7 +71,7 @@ def compile_proposal(ctx, proposal: Proposal, seed: SeedRecord, idx: int, *,
     task: TaskSpec | None = None
     for rnd in range(max_rounds + 1):           # round 0 = first build, then N revisions
         try:
-            a = author(ctx.llm, ctx.job.goal, proposal, seed, feedback=feedback,
+            a = author(ctx.llm, ctx.job.goal, proposal, seed, feedback=feedback, refs=ctx.refs,
                        previous=previous, attempt=rnd + (100 if previous and rnd == 0 else 0))
         except Exception as e:                  # noqa: BLE001
             feedback = f"Your reply could not be used: {e}"
@@ -88,7 +88,8 @@ def compile_proposal(ctx, proposal: Proposal, seed: SeedRecord, idx: int, *,
         if not problems:
             qv = ctx.llm.chat_json("judge", "quick_judge", QuickVerdict, stage="compile:quick_judge",
                                    sample=rnd, task_view=task_view(task, include_reference=True,
-                                                                   seed_text=seed.content))
+                                                                   seed_text=seed.content),
+                                   images=task.images or None)
             if not qv.ok:
                 problems = [f"quick_judge: {p}" for p in qv.problems] or ["quick_judge: rejected"]
         if not problems:

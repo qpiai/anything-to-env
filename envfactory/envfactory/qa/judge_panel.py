@@ -9,14 +9,19 @@ from pydantic import BaseModel
 
 from envfactory.registry.export_harbor import workspace_files
 from envfactory.schemas import TaskSpec
+from envfactory.vision import task_instruction_view, world_names
 
 FILE_VIEW = 12000
 
 
 def task_view(task: TaskSpec, *, include_reference: bool, seed_text: str | None = None) -> str:
     v = task.verifier
-    parts = [f"VERIFIER TYPE: {task.verifier_type}", f"INSTRUCTION (what the agent sees):\n{task.instruction}"]
+    parts = [f"VERIFIER TYPE: {task.verifier_type}",
+             f"INSTRUCTION (what the agent sees):\n{task_instruction_view(task)}"]
     files = workspace_files(task)
+    listing = sorted(f"/app/{p}" for p in files) + [f"/app/{p}" for p in world_names(task.images)]
+    parts.append("THE AGENT'S /app CONTAINS EXACTLY: " + (", ".join(listing) or "nothing")
+                 + ". An instruction that names any other input file is not self-contained.")
     if files:
         parts.append("WORKSPACE FILES (/app):\n" + "\n".join(
             f"--- /app/{p} ---\n{c[:FILE_VIEW]}{'...[truncated]' if len(c) > FILE_VIEW else ''}"
@@ -60,7 +65,8 @@ def run_panel(ctx, task: TaskSpec) -> tuple[bool, list[dict], str]:
     verdicts: list[JudgeVerdict] = []
     for i in range(n):
         verdicts.append(ctx.llm.chat_json("judge", "judge_panel", JudgeVerdict, temperature=0.7,
-                                          sample=i, stage="qa:judges", task_view=view))
+                                          sample=i, stage="qa:judges", task_view=view,
+                                          images=task.images or None))
     rejects = [v for v in verdicts if v.rejects]
     passed = not rejects if rule == "any_reject" else len(rejects) * 2 < len(verdicts)
     reason = ""

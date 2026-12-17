@@ -7,7 +7,8 @@ and writes Gym/Harbor's reward file /logs/verifier/reward.json:
 
     {"reward": <0..1>, <component>: <0/1 or score>, ...}
 
-    exact_answer  the final `Answer: ...` line of /logs/agent/response.txt,
+    exact_answer  the final `Answer: ...` line of the agent's reply
+                  (/logs/agent/response.txt, else /app/<response_file>),
                   normalized (numbers with tolerance, strings, choices,
                   arithmetic expressions) against the gold answer + aliases
     rubric        an LLM judge scores the deliverable against atomic weighted
@@ -49,6 +50,16 @@ def write_reward(reward, **components):
     with open(REWARD, "w") as f:
         json.dump(out, f)
     print("REWARD", json.dumps(out))
+
+
+def response(cfg):
+    """The agent's final reply. Harnesses that capture replies (Gym) put it in
+    /logs/agent/response.txt; agents without a reply channel (Harbor, OpenEnv)
+    write it to /app/<response_file> as their instruction says."""
+    if os.path.exists(RESPONSE):
+        return read(RESPONSE)
+    name = cfg.get("response_file")
+    return read(os.path.join(APP, name)) if name else ""
 
 
 def read(path):
@@ -161,7 +172,7 @@ def fields_equal(got, gold, cs, cfg):
 
 
 def grade_exact(cfg):
-    got = final_answer(read(RESPONSE))
+    got = final_answer(response(cfg))
     if got is None:
         print("no `Answer:` line in the response")
         return write_reward(0.0, answer_found=0, correct=0)
@@ -223,10 +234,37 @@ clearly and explicitly satisfies it. Reply with ONLY JSON:
  "auto_fail": [{"id": "...", "triggered": true|false, "why": "<short>"}]}"""
 
 
-def call_judge(prompt, model, base_url, key, timeout=180):
+def task_images(cfg):
+    """The task's images (cfg["images"], beside this file in tests/images/) as
+    data URIs, so the judge sees what the agent was shown. tests/ is never in
+    the world while the agent acts, so the agent cannot have changed them."""
+    import base64
+
+    views = cfg.get("image_views") or [{"path": rel, "label": ""} for rel in cfg.get("images") or []]
+    out = []
+    for view in views:
+        path = os.path.join(TESTS, view["path"])
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        kind = "jpeg" if path.lower().endswith((".jpg", ".jpeg")) else "png"
+        out.append((view.get("label") or "", f"data:image/{kind};base64," + base64.b64encode(data).decode()))
+    return out
+
+
+def call_judge(prompt, model, base_url, key, timeout=180, images=None):
+    user = prompt
+    if images:
+        user = ([{"type": "text", "text": prompt + "\n\nTHE TASK'S IMAGES (what the agent "
+                  "was shown) follow."}]
+                + [part for label, u in (i if isinstance(i, tuple) else ("", i) for i in images)
+                   for part in ([{"type": "text", "text": f"[{label}]"}] if label else [])
+                   + [{"type": "image_url", "image_url": {"url": u}}]])
     body = {"model": model, "max_tokens": 3000,
             "messages": [{"role": "system", "content": JUDGE_SYSTEM},
-                         {"role": "user", "content": prompt}]}
+                         {"role": "user", "content": user}]}
     temp = env_value("EF_JUDGE_TEMPERATURE")
     if temp:
         body["temperature"] = float(temp)
@@ -250,7 +288,7 @@ def call_judge(prompt, model, base_url, key, timeout=180):
 
 def grade_rubric(cfg):
     path = cfg.get("deliverable_path")
-    deliverable = read(os.path.join(APP, path)) if path else read(RESPONSE)
+    deliverable = read(os.path.join(APP, path)) if path else response(cfg)
     criteria = cfg["criteria"]
     if len(deliverable.strip()) < 20:
         print("deliverable missing or empty")
@@ -269,7 +307,7 @@ def grade_rubric(cfg):
               + "\n".join(f"- id=af{i}: {t}" for i, t in enumerate(cfg.get("auto_fail") or []))
               + f"\n\n<deliverable>\n{deliverable[:30000]}\n</deliverable>")
     try:
-        verdict = call_judge(prompt, model, base, key)
+        verdict = call_judge(prompt, model, base, key, images=task_images(cfg))
     except RuntimeError as e:
         print(str(e))
         sys.exit(4)

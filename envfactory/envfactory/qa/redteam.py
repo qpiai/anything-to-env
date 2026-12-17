@@ -16,6 +16,7 @@ import re
 from envfactory.compiler.verifiers import DESCRIPTIONS
 from envfactory.registry.export_harbor import workspace_files
 from envfactory.schemas import TaskSpec
+from envfactory.vision import task_instruction_view
 
 NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 
@@ -100,7 +101,8 @@ def run_redteam(ctx, task: TaskSpec) -> tuple[bool, dict, str]:
             return False, {"probes": results}, f"probe_{name}: scored {r.reward}"
     exploit = ctx.llm.ask("generator", "redteam", stage="qa:redteam", verifier_type=task.verifier_type,
                           grader_description=DESCRIPTIONS[task.verifier_type],
-                          instruction=task.instruction, files=list(workspace_files(task)))
+                          instruction=task_instruction_view(task), files=list(workspace_files(task)),
+                          images=task.images or None)
     r = ctx.verifier.grade_result(task, exploit)
     results["llm_exploit"] = r.reward
     report = {"probes": results, "llm_exploit": exploit[:2000]}

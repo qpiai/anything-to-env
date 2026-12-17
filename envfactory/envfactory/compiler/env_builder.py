@@ -38,6 +38,7 @@ def build_environment(workspace: str, seed: SeedRecord, files: dict[str, str] | 
         if not p or ".." in p.split("/") or p.startswith(FORBIDDEN_PREFIXES):
             continue
         out[p] = str(content)
-    if workspace == "source_document":
+    if workspace == "source_document" and not seed.images:
+        # (An image seed's source is the image itself: export puts it in /app/images/.)
         out.setdefault(source_doc_path(seed), seed.content)
     return EnvironmentSpec(files=out, base_image=base_image)

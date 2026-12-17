@@ -38,6 +38,8 @@ _EN_STOP = {"the", "and", "of", "to", "a", "in", "is", "for", "that", "on", "wit
 def heuristic_problem(text: str, modality: str, *, min_words: int, max_words: int,
                       min_alpha: float, max_rep: float, languages: list[str]) -> str | None:
     """A drop reason code, or None. Q/A pairs, tables and code are exempt from prose checks."""
+    if modality == "image":
+        return None            # an image seed's text is a caption; the image is the content
     words = text.split()
     if modality not in ("qa_pair", "table", "code") and len(words) < min_words:
         return f"too_short:{len(words)}w"

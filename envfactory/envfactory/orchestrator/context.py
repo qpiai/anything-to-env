@@ -27,3 +27,12 @@ class Ctx:
     @property
     def run_id(self) -> str:
         return self.job.run_id
+
+    @property
+    def refs(self):
+        """The job's reference examples, read once (envfactory/references.py)."""
+        if not hasattr(self, "_refs"):
+            from envfactory import references
+
+            self._refs = references.load(self.job.references, self.job.reference_note)
+        return self._refs

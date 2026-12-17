@@ -21,7 +21,7 @@ SEED_TEXT = ("Domestic per diem is USD 65 per full travel day. International per
 def cfg():
     c = load_config()
     c.sandbox.backend = "subprocess"     # tests never need docker
-    c.qa.gym_gate = False
+    c.qa.gate = "none"
     c.qa.pass_at_k = 4
     c.qa.judge_panel_size = 2
     return c

@@ -29,6 +29,13 @@ def sample_attempts(ctx, task: TaskSpec, role: str, k: int) -> list[dict]:
         return list(pool.map(one, range(k)))
 
 
+def _no_images(error: str | None) -> bool:
+    """Did a provider refuse the call because the model cannot see images?"""
+    e = (error or "").lower()
+    return "image" in e and any(w in e for w in ("support", "no endpoints", "not support",
+                                                   "multimodal", "vision"))
+
+
 def keep_as_warmup(task_id: str, fraction: float) -> bool:
     h = int(hashlib.sha256(task_id.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
     return h < fraction
@@ -39,8 +46,13 @@ def calibrate(ctx, task: TaskSpec) -> dict:
     attempts = sample_attempts(ctx, task, "target", q.pass_at_k)
     graded = [a for a in attempts if a["reward"] is not None]
     if len(graded) < max(2, q.pass_at_k // 2):
-        return {"bucket": "error", "pass_rate": None, "attempts": attempts,
-                "reason": f"only {len(graded)}/{q.pass_at_k} target attempts were graded"}
+        reason = f"only {len(graded)}/{q.pass_at_k} target attempts were graded"
+        if task.images and any(_no_images(a.get("error")) for a in attempts):
+            spec = ctx.cfg.role("target")
+            reason += (f": the target model {getattr(spec, 'model', '?')} does not take images. "
+                       "Image tasks need a vision model as llm.target "
+                       "(e.g. qwen/qwen3-vl-8b-instruct)")
+        return {"bucket": "error", "pass_rate": None, "attempts": attempts, "reason": reason}
     passes = [a["reward"] >= q.pass_threshold for a in graded]
     rate = sum(passes) / len(graded)
     out = {"pass_rate": round(rate, 4), "k": len(graded), "rewards": [a["reward"] for a in graded],

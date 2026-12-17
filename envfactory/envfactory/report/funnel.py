@@ -14,7 +14,7 @@ from pathlib import Path
 STAGE_ORDER = ["ingest", "crawl", "refine:heuristic", "refine:exact_dup", "refine:near_dup",
                "refine:quality", "refine:taskability", "refine", "compile:design", "compile:author",
                "compile:revision", "compile", "qa:static", "qa:judges", "qa:dedup", "qa:redteam",
-               "qa:difficulty", "qa:doctor", "qa:gym_gate", "qa:error", "accepted"]
+               "qa:difficulty", "qa:doctor", "qa:harbor_gate", "qa:gym_gate", "qa:error", "accepted"]
 
 
 def _short(uri: str) -> str:
@@ -77,7 +77,7 @@ def build(reg, run_id: str, run_dir: Path) -> dict:
         "tasks_drafted": stages["compile"]["kept"],
         "tasks_compile_dropped": stages["compile"]["dropped"],
         **{f"after_{st}": stages[st]["kept"] for st in ("qa:static", "qa:judges", "qa:redteam",
-                                                        "qa:difficulty", "qa:gym_gate")},
+                                                        "qa:difficulty", "qa:harbor_gate", "qa:gym_gate")},
         "accepted": len(accepted),
     }
     return {

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from envfactory.refinery.quality import view
+from envfactory.refinery.quality import seed_rows
 from envfactory.schemas import SeedRecord, TaxonomyNode
 
 
@@ -25,12 +25,12 @@ class TaskabilityBatch(BaseModel):
 
 def judge_batch(llm, goal: str, taxonomy: list[TaxonomyNode], allowed: list[str],
                 seeds: list[SeedRecord]) -> dict[str, TaskabilityItem]:
+    rows, images = seed_rows(seeds)
     out = llm.chat_json("judge", "taskability", TaskabilityBatch, stage="refine:taskability",
                         goal=goal, allowed=allowed,
                         taxonomy=[{"id": n.id, "name": n.name, "description": n.description}
                                   for n in taxonomy],
-                        seeds=[{"idx": i, "modality": s.modality, "text": view(s)}
-                               for i, s in enumerate(seeds)])
+                        seeds=rows, images=images or None, detail=False)
     valid_ids = {n.id for n in taxonomy}
     res = {}
     for it in out.items:

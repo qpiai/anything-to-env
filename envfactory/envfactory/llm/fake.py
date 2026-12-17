@@ -34,13 +34,13 @@ class FakeLLMClient:
 
     def ask(self, role: str, template: str, **variables) -> str:
         render(template, **{k: v for k, v in variables.items()
-                            if k not in ("temperature", "sample", "stage")})
+                            if k not in ("temperature", "sample", "stage", "images", "detail")})
         self.calls.append((role, template, variables))
         return self._reply(template, variables)
 
     def chat_json(self, role: str, template: str, schema: type[BaseModel], **variables):
         render(template, **{k: v for k, v in variables.items()
-                            if k not in ("temperature", "sample", "stage")})
+                            if k not in ("temperature", "sample", "stage", "images", "detail")})
         self.calls.append((role, template, variables))
         return schema.model_validate(extract_json(self._reply(template, variables)))
 

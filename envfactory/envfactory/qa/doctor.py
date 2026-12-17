@@ -26,6 +26,7 @@ def diagnose(ctx, task: TaskSpec, attempts: list[dict]) -> DoctorReport:
     failed = [a for a in attempts if a.get("answer")][:3]
     rep = ctx.llm.chat_json("judge", "doctor", DoctorReport, stage="qa:doctor",
                             task_view=task_view(task, include_reference=True),
+                            images=task.images or None,
                             attempts=[{"answer": a["answer"][-3000:], "grader": a.get("grader", "")[-400:]}
                                       for a in failed])
     labels = [d.label for d in rep.diagnoses if d.label in LABELS]

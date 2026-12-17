@@ -66,8 +66,11 @@ qa:
   pass_threshold: 0.99        # a rollout "passes" when its reward >= this (Gym's ORACLE_MIN)
   too_easy_threshold: 0.9
   keep_easy_fraction: 0.05
-  gym_gate: true              # run Gym's own execution gates on every exported task
-  gym_gate_repeats: 2
+  gate: harbor                # execution gate per task: harbor (oracle >= 0.99, nop <= 0.1) | gym | none
+  gate_repeats: 2
+
+export:
+  format: harbor              # harbor (any Harbor agent) | gym (the Gym trainer's flavour)
 
 budgets:
   max_llm_calls: 4000
@@ -76,6 +79,6 @@ budgets:
 
 sandbox:
   backend: "docker"           # docker | subprocess
-  image: "python:3.12-slim"   # Gym's BASE_IMAGE
+  image: "python:3.12-slim"   # base image of every task world
   timeout_s: 60
   mem_mb: 1024

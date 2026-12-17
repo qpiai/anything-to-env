@@ -78,8 +78,23 @@ class QACfg(BaseModel):
     pass_threshold: float = 0.99
     too_easy_threshold: float = 0.9
     keep_easy_fraction: float = 0.05
-    gym_gate: bool = True
-    gym_gate_repeats: int = 2
+    # Execution gate on every accepted task: "harbor" (Harbor's oracle + nop agents),
+    # "gym" (the Gym trainer's own gates; needs gym-rl installed) or "none".
+    gate: str = "harbor"
+    gate_repeats: int = 2
+    # Deprecated spellings, still honoured: gym_gate: false -> gate: none.
+    gym_gate: bool | None = None
+    gym_gate_repeats: int | None = None
+
+    def model_post_init(self, __context) -> None:
+        if self.gym_gate is False:
+            self.gate = "none"
+        elif self.gym_gate is True and "gate" not in self.model_fields_set:
+            self.gate = "gym"
+        if self.gym_gate_repeats is not None and "gate_repeats" not in self.model_fields_set:
+            self.gate_repeats = self.gym_gate_repeats
+        if self.gate not in ("harbor", "gym", "none"):
+            raise ValueError(f"qa.gate must be harbor, gym or none, not {self.gate!r}")
 
 
 class Budgets(BaseModel):
@@ -95,6 +110,10 @@ class SandboxCfg(BaseModel):
     mem_mb: int = 1024
 
 
+class ExportCfg(BaseModel):
+    format: str = "harbor"        # harbor | gym
+
+
 class Config(BaseModel):
     llm: LLMCfg = LLMCfg()
     models: dict[str, ModelRole | None]
@@ -104,6 +123,7 @@ class Config(BaseModel):
     qa: QACfg = QACfg()
     budgets: Budgets = Budgets()
     sandbox: SandboxCfg = SandboxCfg()
+    export: ExportCfg = ExportCfg()
 
     def role(self, name: str) -> ModelRole | None:
         return self.models.get(name)

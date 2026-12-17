@@ -28,10 +28,13 @@ def html_to_text(html: str, url: str | None = None) -> tuple[str, str | None]:
     return text, title
 
 
-def pdf_to_text(path: Path) -> str:
+def pdf_to_text(path: Path, pages: list[int] | None = None) -> str:
+    """The text of a PDF; `pages` (1-based) limits it to those pages."""
     from pypdf import PdfReader
     reader = PdfReader(str(path))
-    return "\n\n".join((p.extract_text() or "") for p in reader.pages)
+    keep = None if pages is None else set(pages)
+    return "\n\n".join((p.extract_text() or "") for i, p in enumerate(reader.pages, start=1)
+                        if keep is None or i in keep)
 
 
 def _qa_fields(row: dict) -> tuple[str, str] | None:
@@ -62,7 +65,14 @@ def parse_file(path: Path) -> list[tuple[str, str, str]]:
     """-> [(text, modality, title)]"""
     ext = path.suffix.lower()
     if ext == ".pdf":
-        return [(pdf_to_text(path), "text", path.name)]
+        # Image pages (scans, drawing sheets) become image seeds with their text
+        # attached (acquisition.images); only the text pages are read as text.
+        from envfactory.acquisition.images import pdf_text_pages
+
+        pages = pdf_text_pages(path)
+        if pages == []:
+            return []
+        return [(pdf_to_text(path, pages), "text", path.name)]
     raw = path.read_text(errors="replace")
     if ext in (".html", ".htm"):
         text, title = html_to_text(raw)

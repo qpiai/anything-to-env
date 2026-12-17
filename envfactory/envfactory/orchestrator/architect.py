@@ -63,9 +63,11 @@ def make_ctx(cfg: Config, job: JobSpec, llm=None) -> Ctx:
 
 
 def create_job(cfg: Config, goal: str, sources: list[str], target: int | None, hybrid: bool,
-               eval_sets: list[str]) -> JobSpec:
+               eval_sets: list[str], references: list[str] | None = None,
+               reference_note: str = "") -> JobSpec:
     mode = "hybrid" if hybrid else ("data" if sources else "web")
     job = JobSpec(run_id=new_run_id(goal), goal=goal, mode=mode, sources=sources,
+                  references=list(references or []), reference_note=reference_note,
                   target_tasks=target or cfg.budgets.target_tasks,
                   allowed_verifier_types=cfg.compiler.allowed_verifier_types,  # type: ignore[arg-type]
                   eval_sets=eval_sets, budgets=cfg.budgets.model_dump())
@@ -89,12 +91,19 @@ def stage_ingest(ctx: Ctx) -> None:
     for s in new:
         ctx.funnel.seed("ingest", s, "kept", "ingested", f"{s.modality} chunk={s.provenance.chunk_idx}")
     log.info("ingest: %d seeds (%d new) from %d source(s)", len(seeds), len(new), len(ctx.job.sources))
+    n_img = sum(bool(s.images) for s in seeds)
+    if n_img:
+        spec = ctx.cfg.role("target")
+        log.warning("ingest: %d image seed(s). Every model role must take images; the "
+                    "difficulty check uses llm.target=%s -- if it is text-only, image tasks "
+                    "end in calibration errors.", n_img, getattr(spec, "model", None))
 
 
 def stage_analyze(ctx: Ctx) -> None:
     if ctx.job.taxonomy:
         return
-    out = analyze(ctx.llm, ctx.job.goal, ctx.reg.seeds(ctx.run_id), ctx.cfg.compiler.allowed_verifier_types)
+    out = analyze(ctx.llm, ctx.job.goal, ctx.reg.seeds(ctx.run_id), ctx.cfg.compiler.allowed_verifier_types,
+                  refs=ctx.refs)
     ctx.job.taxonomy = out.taxonomy
     ctx.job.allowed_verifier_types = out.allowed_verifier_types  # type: ignore[assignment]
     ctx.job.notes = out.notes
@@ -139,7 +148,7 @@ def stage_refine(ctx: Ctx) -> None:
                 s.content = t
     alive: list[SeedRecord] = []
     # 2. heuristics, 3. exact dup, 4. near dup
-    exact = {sha(s.content) for s in kept_before}
+    exact = {sha(s.content + "\0" + "\0".join(s.images)) for s in kept_before}
     near = NearDupIndex(rc.near_dup_jaccard)
     for s in kept_before:
         near.add(s.id, s.content)
@@ -150,11 +159,14 @@ def stage_refine(ctx: Ctx) -> None:
         if prob:
             _drop(ctx, s, "refine:heuristic", prob)
             continue
-        h = sha(s.content)
+        h = sha(s.content + "\0" + "\0".join(s.images))
         if h in exact:
             _drop(ctx, s, "refine:exact_dup", "exact_dup")
             continue
         exact.add(h)
+        if s.images:           # image seeds: the same picture is caught above, by its hash
+            alive.append(s)
+            continue
         dup, j = near.query(s.content)
         if dup:
             _drop(ctx, s, "refine:near_dup", "near_dup", f"jaccard={j:.2f} with {dup}")
@@ -260,7 +272,7 @@ def stage_compile(ctx: Ctx, n_tasks: int, focus: dict[str, int] | None = None) -
         avoid = [(t.instruction or t.metadata.proposal.get("brief", ""))[:300] for t in prior]
         try:
             props = designer.design(ctx.llm, ctx.job.goal, seed, ctx.cfg.compiler.tasks_per_seed, allowed,
-                                    round_no=round_no, avoid=avoid)
+                                    round_no=round_no, avoid=avoid, refs=ctx.refs)
         except BudgetExceeded:
             raise
         except Exception as e:      # noqa: BLE001
@@ -386,19 +398,26 @@ def qa_task(ctx: Ctx, task: TaskSpec, reg_idx: NearDupIndex, eval_idx: NearDupIn
                 return _reject(ctx, task, "qa:doctor", dr.overall, dr.fix)
         task.metadata.difficulty_bucket = bucket
         _keep(ctx, task, "qa:difficulty", "calibrated", f"{bucket} pass_rate={d['pass_rate']}")
-    if task.status == "calibrated" and q.gym_gate:
-        from envfactory.qa.gym_gate import run_gym_gate
-        d = write_task_dir(task, ctx.run_dir / "gym_gate", run_id=ctx.run_id, goal=ctx.job.goal,
+    if task.status == "calibrated" and q.gate != "none":
+        fmt = "gym" if q.gate == "gym" else "harbor"
+        d = write_task_dir(task, ctx.run_dir / "gate", run_id=ctx.run_id, goal=ctx.job.goal,
                            judge_model=ctx.verifier.judge_model, judge_base_url=ctx.verifier.judge_base_url,
-                           timeout_s=ctx.cfg.sandbox.timeout_s)
+                           timeout_s=ctx.cfg.sandbox.timeout_s, fmt=fmt)
         try:
-            g = run_gym_gate(d, repeats=q.gym_gate_repeats)
+            if q.gate == "gym":
+                from envfactory.qa.gym_gate import run_gym_gate
+                g = run_gym_gate(d, repeats=q.gate_repeats)
+            else:
+                from envfactory.qa.harbor_gate import gate_one
+                g = gate_one(d, repeats=q.gate_repeats)
         except Exception as e:      # noqa: BLE001
-            g = {"passed": False, "reason": f"gym gate crashed: {e}"}
-        rep["gym_gate"] = g
+            g = {"passed": False, "reason": f"{q.gate} gate crashed: {e}"}
+        g["gate"] = q.gate
+        rep["gate"] = g
         if not g["passed"]:
-            return _reject(ctx, task, "qa:gym_gate", "gym_gate_failed", g["reason"])
-        ctx.funnel.task("qa:gym_gate", task, "kept", "passed", f"null={g['null_reward']} oracle={g['oracle_reward']}")
+            return _reject(ctx, task, f"qa:{q.gate}_gate", "gate_failed", g["reason"])
+        ctx.funnel.task(f"qa:{q.gate}_gate", task, "kept", "passed",
+                        f"null={g.get('null_reward')} oracle={g.get('oracle_reward')}")
     if task.status == "calibrated":
         task.status = "accepted"
         ctx.reg.upsert_task(ctx.run_id, task)
@@ -502,7 +521,9 @@ def run_all(ctx: Ctx) -> None:
 
 # ── export ───────────────────────────────────────────────────────────────────
 
-def stage_export(ctx: Ctx, out: Path) -> Path:
+def stage_export(ctx: Ctx, out: Path, fmt: str | None = None) -> Path:
+    """Write every accepted task as a Harbor task dir (``fmt``: harbor | gym)."""
+    fmt = fmt or ctx.cfg.export.format
     out = Path(out)
     tasks = ctx.reg.tasks(ctx.run_id, "accepted")
     if out.exists():
@@ -515,18 +536,18 @@ def stage_export(ctx: Ctx, out: Path) -> Path:
     for t in tasks:
         d = write_task_dir(t, out, run_id=ctx.run_id, goal=ctx.job.goal,
                            judge_model=ctx.verifier.judge_model, judge_base_url=ctx.verifier.judge_base_url,
-                           timeout_s=ctx.cfg.sandbox.timeout_s)
-        g = t.metadata.qa_report.get("gym_gate")
-        if g:   # the same report Gym's own autogen writes beside a gated task
-            (d / "gym_gate.json").write_text(_json.dumps(
-                {"passed": g["passed"], "null_reward": g.get("null_reward"),
+                           timeout_s=ctx.cfg.sandbox.timeout_s, fmt=fmt)
+        g = t.metadata.qa_report.get("gate") or t.metadata.qa_report.get("gym_gate")
+        if g:   # the gate's evidence, beside the task it proves
+            (d / "gate.json").write_text(_json.dumps(
+                {"gate": g.get("gate", "gym"), "passed": g["passed"], "null_reward": g.get("null_reward"),
                  "oracle_reward": g.get("oracle_reward"), "image_gb": g.get("image_gb"),
                  "checks": g.get("checks", {})}, indent=2, default=str))
         names[t.id] = d.name
         t.metadata.gym_task_dir = str(d)
         ctx.reg.upsert_task(ctx.run_id, t)
     write_jsonl(tasks, out / "tasks.jsonl", names)
-    log.info("export: %d task(s) -> %s", len(tasks), out)
+    log.info("export: %d task(s) -> %s (%s format)", len(tasks), out, fmt)
     return out
 
 

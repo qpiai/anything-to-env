@@ -1,8 +1,10 @@
 [project]
 name = "envfactory"
 version = "0.1.0"
-description = "Env Factory: turn anything (a goal, files, URLs, the web) into gated Gym/Harbor RL environments"
+description = "Env Factory: turn anything (a goal, files, URLs, the web) into verified RL environments for Harbor and OpenEnv"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+authors = [{ name = "QpiAI" }]
 dependencies = [
     "pydantic>=2.6",
     "typer>=0.12",
@@ -16,19 +18,19 @@ dependencies = [
     "pypdf>=4",
     "datasketch>=1.6",
     "tavily-python>=0.5",
-    # Gym itself: tasks are written with gym_rl.envs.harbor.write_task and
-    # proven with gym_rl.envs.gates.check_task, so the output IS Gym's format.
-    "gym-rl",
 ]
 
 [project.optional-dependencies]
+# Run exported tasks / the execution gate with Harbor (`envfactory harbor-check`).
+harbor = ["harbor>=0.28"]
+# Serve exported tasks as an OpenEnv environment (`envfactory export-openenv`).
+openenv = ["openenv-core[core]>=0.3"]
+# Image tasks: image files and scanned / drawing PDF pages become image seeds.
+vision = ["pillow>=10", "pypdfium2>=4"]
 dev = ["pytest>=8"]
 
 [project.scripts]
 envfactory = "envfactory.cli:app"
-
-[tool.uv.sources]
-gym-rl = { path = "/data/abhishek/gym", editable = true }
 
 [build-system]
 requires = ["hatchling"]

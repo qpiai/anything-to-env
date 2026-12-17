@@ -17,9 +17,12 @@ class AnalystOut(BaseModel):
     notes: str = ""
 
 
-def analyze(llm, goal: str, seeds: list[SeedRecord], allowed: list[str]) -> AnalystOut:
+def analyze(llm, goal: str, seeds: list[SeedRecord], allowed: list[str], refs=None) -> AnalystOut:
+    """`refs`: the user's reference examples (envfactory/references.py), if any."""
     sample = random.Random(goal).sample(seeds, min(20, len(seeds))) if seeds else []
-    out = llm.chat_json("generator", "goal_analyst", AnalystOut, stage="analyze", goal=goal,
+    extra = {"images": refs.images} if refs and refs.images else {}
+    out = llm.chat_json("generator", "goal_analyst", AnalystOut, stage="analyze",
+                        goal=goal + (refs.block() if refs else ""), **extra,
                         allowed=allowed, min_nodes=5 if seeds else 5, max_nodes=12 if seeds else 10,
                         samples=[{"modality": s.modality, "source": s.provenance.title or s.provenance.uri,
                                   "text": view(s, 1200)} for s in sample])

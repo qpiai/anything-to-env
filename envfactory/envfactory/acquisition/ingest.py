@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from envfactory.acquisition import chunker, parsers
+from envfactory.acquisition import chunker, images, parsers
 from envfactory.refinery.normalize import normalize
 from envfactory.schemas import Provenance, SeedRecord, content_id
 
@@ -24,6 +24,19 @@ def _seeds_from_doc(text: str, modality: str, prov: dict, min_tok: int, max_tok:
             id=content_id(part), content=part, modality=modality,  # type: ignore[arg-type]
             provenance=Provenance(**prov, parent_doc_id=parent,
                                   chunk_idx=i if len(parts) > 1 else None)))
+    return out
+
+
+def _image_seeds(path: Path) -> list[SeedRecord]:
+    """One seed per image file / scanned PDF page; its id is the image's hash."""
+    out = []
+    for doc in images.image_docs(path):
+        sha = Path(doc["image"]).stem
+        out.append(SeedRecord(
+            id=content_id("image", sha), content=images.seed_text(doc), modality="image",
+            images=[doc["image"]],
+            provenance=Provenance(source_type="file", uri=str(path.resolve()), license=None,
+                                  title=doc["title"], chunk_idx=doc["page"])))
     return out
 
 
@@ -74,6 +87,12 @@ def ingest(sources: list[str], *, min_tokens: int = 300, max_tokens: int = 1200,
         files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file()
                                                      and not p.name.startswith("."))
         for f in files:
+            try:
+                seeds += _image_seeds(f)
+            except Exception as e:      # noqa: BLE001 -- one bad image must not stop ingest
+                log.warning("could not read images from %s: %s", f, e)
+            if f.suffix.lower() in images.IMAGE_FILE_EXT:
+                continue
             try:
                 docs = parsers.parse_file(f)
             except Exception as e:      # noqa: BLE001 -- one bad file must not stop ingest
