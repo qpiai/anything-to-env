@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/qpiai/anything-to-env/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/qpiai/anything-to-env/actions/workflows/tests.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg"></a>
   <img alt="Python" src="https://img.shields.io/badge/python-3.12%2B-blue.svg">
   <img alt="Harbor" src="https://img.shields.io/badge/Harbor-compatible-6f42c1.svg">
