@@ -91,7 +91,8 @@ normal and not a rejection.
 
 Please **do not** open a public issue for security problems (for example, a way for an agent to
 read hidden tests or forge a reward). Report them privately to the maintainers at
-**abhishek.hs@qpiai.tech** and we will respond as quickly as we can.
+**abhishek.hs@qpiai.tech** and we will respond as quickly as we can. See
+[SECURITY.md](SECURITY.md) for what to include.
 
 ## License
 
