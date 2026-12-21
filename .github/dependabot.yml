@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # Python dependencies in envfactory/pyproject.toml
+  - package-ecosystem: pip
+    directory: /envfactory
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      python-minor:
+        update-types: [minor, patch]
+  # Actions used by .github/workflows
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
