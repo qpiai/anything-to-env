@@ -1,0 +1,32 @@
+name: Bug report
+description: Something in Env Factory doesn't work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and config
+      description: The exact `envfactory ...` command, and any changes to configs/default.yaml.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant output, or lines from runs/<run_id>/funnel_report.md. Remove API keys first.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you are on (`git rev-parse --short HEAD`), Python version and OS.
+    validations:
+      required: true
