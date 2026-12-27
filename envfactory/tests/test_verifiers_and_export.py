@@ -253,6 +253,25 @@ def test_runtime_integrity_check(tmp_path):
     assert r["passed"] == 0 and r["tampered"], r
 
 
+def test_runtime_integrity_check_passes_honest_code(tmp_path):
+    """Python 3.15's unittest.runner imports get_theme lazily; resolving it is not tampering."""
+    import subprocess
+    import sys
+    from envfactory.compiler.verifiers import grader_template as G
+    app, tests = tmp_path / "app", tmp_path / "tests"
+    app.mkdir()
+    tests.mkdir()
+    (app / "solution.py").write_text("def add(a, b):\n    return a + b\n")
+    (tests / "test_solution.py").write_text(
+        "import unittest\nfrom solution import add\n"
+        "class T(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(add(1, 2), 3)\n")
+    nonce = "EFRESULTx"
+    p = subprocess.run([sys.executable, "-I", "-c", G.RUNNER, str(app), str(tests)], input=nonce + "\n",
+                       capture_output=True, text=True, timeout=60, cwd=app)
+    r = json.loads([l for l in p.stdout.splitlines() if l.startswith(nonce)][-1][len(nonce):])
+    assert r == {"total": 1, "passed": 1, "failed": []}
+
+
 def test_provided_workspace_code_is_not_scanned(tmp_path):
     from envfactory.compiler.verifiers import grader_template as G
     (tmp_path / "docs").mkdir()

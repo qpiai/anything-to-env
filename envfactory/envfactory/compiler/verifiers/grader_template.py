@@ -470,10 +470,17 @@ RUNNER = r"""
 import io, json, sys, builtins, unittest
 import unittest.case, unittest.result, unittest.runner, unittest.suite, unittest.loader
 
+_CHECKED = (unittest, unittest.case, unittest.result, unittest.runner, unittest.suite,
+            unittest.loader, builtins, json, io)
+# Python 3.15's unittest has lazy imports: the first use replaces the placeholder in the
+# module, which would look like tampering. Resolve them before any snapshot is taken.
+for _mod in _CHECKED:
+    for _name in list(vars(_mod)):
+        getattr(_mod, _name)
+
 def _snapshot():
     out = {}
-    for mod in (unittest, unittest.case, unittest.result, unittest.runner, unittest.suite,
-                unittest.loader, builtins, json, io):
+    for mod in _CHECKED:
         for k, v in list(vars(mod).items()):
             out[(mod.__name__, k)] = id(v)
             if isinstance(v, type) and mod is not builtins:
